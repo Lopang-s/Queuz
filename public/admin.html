@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Queuz admin</title>
+<style>
+:root{--ink:#10212B;--sky:#75AADB;--deep:#1C5F99;--mist:#EAF2F9;--soft:#44596a}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 "Segoe UI",Roboto,system-ui,sans-serif;color:var(--ink);background:var(--mist)}
+body:before{content:"";display:block;height:10px;background:linear-gradient(var(--sky) 0 55%,var(--ink) 55% 65%,#fff 65% 80%,var(--ink) 80% 90%,var(--sky) 90%)}
+main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.5rem;margin:8px 0 14px}h2{font-size:1.1rem;margin:0 0 8px}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 0 #cfdce8}
+label{display:block;font-weight:600;margin:10px 0 5px}
+input,select,textarea{width:100%;font:inherit;padding:11px;border:1.5px solid #b9cbdb;border-radius:10px;background:#fff;color:var(--ink)}
+:focus-visible{outline:3px solid var(--deep);outline-offset:2px}
+button{font:inherit;font-weight:700;color:#fff;background:var(--deep);border:0;border-radius:10px;padding:12px 18px;cursor:pointer;margin-top:14px}
+.soft{color:var(--soft);margin:6px 0 0;font-size:.92rem}.err{color:#a11;min-height:1.3em}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.stats div{background:var(--mist);border-radius:10px;padding:8px;text-align:center}
+.stats b{display:block;font-size:1.3rem;font-variant-numeric:tabular-nums}.stats span{font-size:.8rem;color:var(--soft)}
+code{font-size:.85rem;word-break:break-all}
+[hidden]{display:none!important}
+</style></head>
+<body><main>
+<h1>Queuz admin</h1>
+<section class="card" id="login"><label for="pin">Admin PIN</label><input id="pin" type="password" autocomplete="off"><button id="go">Open</button></section>
+<p class="err" id="err" role="alert"></p>
+<div id="app" hidden>
+  <h2>Businesses (this month)</h2><div id="biz"></div>
+  <section class="card"><h2>Add a business</h2>
+    <label for="n">Business name</label><input id="n" maxlength="60">
+    <label for="sl">Short code (letters and numbers, used in the link; optional)</label><input id="sl" maxlength="40" autocapitalize="none">
+    <label for="sp">Staff PIN</label><input id="sp" maxlength="20">
+    <label for="am">Messages</label>
+    <select id="am"><option value="auto">Automatic: the system sends WhatsApp and SMS</option><option value="manual">Manual: staff tap to message (free, best for a test run)</option></select>
+    <label for="sm">SMS (automatic only)</label>
+    <select id="sm"><option value="platform">We send SMS and bill them</option><option value="own">They use their own SMS provider (they pay)</option><option value="none">WhatsApp only</option></select>
+    <div id="own" hidden>
+      <label for="gu">Their SMS gateway URL (https)</label><input id="gu" placeholder="https://sms.theirbank.example/send">
+      <label for="gh">Headers as JSON (for the login key)</label><textarea id="gh" rows="2" placeholder='{"Authorization":"Bearer KEY"}'></textarea>
+      <label for="gb">Body template (use {{to}} and {{message}})</label><textarea id="gb" rows="2" placeholder='{"to":"{{to}}","message":"{{message}}"}'></textarea>
+      <p class="soft">Ask their IT team for the SMS API details. Messages then go through their provider and cost you nothing.</p>
+    </div>
+    <button id="addb">Add business</button></section>
+  <section class="card"><h2>Add a service to a business</h2>
+    <label for="bs">Business</label><select id="bs"></select>
+    <label for="sn">Service name</label><input id="sn" maxlength="60" placeholder="Haircut">
+    <button id="adds">Add service</button></section>
+  <section class="card"><h2>Housekeeping</h2><p class="soft">Deletes tickets older than 90 days to keep the database small. Message records are kept for billing.</p><button id="clean">Clean old tickets</button></section>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let pin = sessionStorage.getItem('apin') || '';
+async function call(body) {
+  const r = await fetch('/api/admin', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-pin': pin }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Please try again.');
+  return j;
+}
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const stats = pairs => { const g = el('div', 'stats'); pairs.forEach(([n, l]) => { const d = el('div'); d.append(el('b', '', n), el('span', '', l)); g.appendChild(d); }); return g; };
+function draw(list) {
+  $('biz').innerHTML = ''; $('bs').innerHTML = '';
+  list.forEach(b => {
+    const o = el('option', '', b.name); o.value = b.id; $('bs').appendChild(o);
+    const c = el('section', 'card'), mode = { platform: 'We send SMS (we pay)', own: 'Their own SMS provider', none: 'WhatsApp only' }[b.sms_mode];
+    c.append(el('h2', '', b.name), el('p', 'soft', (b.auto_messages === false ? 'Manual messages (staff tap to message)' : mode) + ' | Services: ' + (b.services.join(', ') || 'none yet')));
+    const p = el('p', 'soft'); p.append('Patient link: '); p.append(el('code', '', location.origin + '/?b=' + b.slug));
+    const q = el('p', 'soft'); q.append('Staff link: '); q.append(el('code', '', location.origin + '/staff.html?b=' + b.slug));
+    const qr = el('div'); qr.style.marginTop = '12px';
+    if (window.QRCode) new QRCode(qr, { text: location.origin + '/?b=' + b.slug, width: 150, height: 150 });
+    c.append(p, q,
+      stats([[b.served, 'people served'], [b.whatsapp, 'WhatsApp'], [b.sms_we_pay, 'SMS we pay'], [b.sms_they_pay, 'SMS they pay']]),
+      stats([[b.served14, 'served, 14 days'], [b.skipped14, 'no-shows, 14 days'], [b.avg_wait == null ? '-' : b.avg_wait, 'avg wait (min)']]),
+      el('p', 'soft', 'QR code for the entrance (right-click or press and hold to save the image):'), qr);
+    $('biz').appendChild(c);
+  });
+}
+async function act(body) {
+  $('err').textContent = '';
+  try { draw(await call(body)); return true; } catch (e) { $('err').textContent = e.message; return false; }
+}
+async function open() {
+  if (await act({ action: 'list' })) { sessionStorage.setItem('apin', pin); $('login').hidden = true; $('app').hidden = false; }
+}
+$('go').onclick = () => { pin = $('pin').value; open(); };
+$('sm').onchange = () => { $('own').hidden = $('sm').value !== 'own'; };
+$('addb').onclick = async () => {
+  if (await act({ action: 'create_business', name: $('n').value, slug: $('sl').value, staff_pin: $('sp').value, sms_mode: $('sm').value, auto_messages: $('am').value,
+    sms_gateway_url: $('gu').value, sms_gateway_headers: $('gh').value, sms_gateway_body: $('gb').value })) ['n','sl','sp','gu','gh','gb'].forEach(i => $(i).value = '');
+};
+$('adds').onclick = async () => { if (await act({ action: 'add_service', business_id: $('bs').value, name: $('sn').value })) $('sn').value = ''; };
+$('clean').onclick = async () => { if (await act({ action: 'cleanup' })) $('clean').textContent = 'Cleaned'; };
+if (pin) open();
+</script></main></body></html>

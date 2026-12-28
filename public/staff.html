@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Queuz staff desk</title>
+<style>
+:root{--ink:#10212B;--sky:#75AADB;--deep:#1C5F99;--mist:#EAF2F9;--soft:#44596a}
+*{box-sizing:border-box}
+label{display:block;font-weight:600;margin:10px 0 5px}
+body{margin:0;font:16px/1.5 "Segoe UI",Roboto,system-ui,sans-serif;color:var(--ink);background:var(--mist)}
+body:before{content:"";display:block;height:10px;background:linear-gradient(var(--sky) 0 55%,var(--ink) 55% 65%,#fff 65% 80%,var(--ink) 80% 90%,var(--sky) 90%)}
+main{max-width:560px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.5rem;margin:8px 0 14px}
+.card{background:#fff;border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 1px 0 #cfdce8}
+input,select{width:100%;font:inherit;padding:12px;border:1.5px solid #b9cbdb;border-radius:10px;background:#fff;color:var(--ink)}
+:focus-visible{outline:3px solid var(--deep);outline-offset:2px}
+button{font:inherit;font-weight:700;color:#fff;background:var(--deep);border:0;border-radius:10px;padding:14px 18px;cursor:pointer}
+button.big{width:100%;font-size:1.4rem;padding:22px}
+button.alt{background:#fff;color:var(--ink);border:1.5px solid #b9cbdb}
+.row{display:flex;gap:10px;margin-top:12px}.row>*{flex:1}
+.now{font-size:2.6rem;font-weight:800;line-height:1.1;margin:4px 0;font-variant-numeric:tabular-nums}
+.muted{color:var(--soft);font-size:.95rem;margin:0}
+ol{margin:10px 0 0;padding-left:0;list-style:none}
+li{padding:8px 0;border-top:1px solid #e1eaf2;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+li b{min-width:3ch;font-variant-numeric:tabular-nums}
+.lk{display:inline-block;margin-left:10px;padding:4px 10px;border:1.5px solid #b9cbdb;border-radius:8px;color:var(--deep);font-weight:600;text-decoration:none}
+.lks{margin-bottom:8px}
+.err{color:#a11;min-height:1.3em;margin:8px 0 0}
+[hidden]{display:none!important}
+</style></head>
+<body><main>
+<h1>Staff desk</h1>
+
+<section id="login" class="card">
+  <label for="biz">Business code</label>
+  <input id="biz" autocomplete="off" autocapitalize="none">
+  <label for="pin">Staff PIN</label>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+  <div class="row"><button id="go">Open desk</button></div>
+</section>
+
+<div id="desk" hidden>
+  <section class="card">
+    <select id="svc" aria-label="Service"></select>
+    <p class="muted" style="margin-top:14px">Now serving</p>
+    <div class="now" id="now">-</div>
+    <div class="lks" id="nowl"></div>
+    <p class="muted" id="avg"></p>
+    <button class="big" id="next" style="margin-top:14px">Call next person</button>
+    <div class="row"><button class="alt" id="skip">Skip (did not come)</button></div>
+  </section>
+  <section class="card">
+    <strong id="count">Waiting</strong>
+    <p class="muted" id="mnote" hidden>Tap WhatsApp or Call to tell people to come back.</p>
+    <ol id="list"></ol>
+  </section>
+  <section class="card">
+    <strong>Add a walk-in</strong>
+    <p class="muted">For people with no phone. They get a number but no messages.</p>
+    <div class="row"><input id="wn" placeholder="Name" maxlength="60" aria-label="Walk-in name"><button id="add" style="flex:0 0 auto">Add</button></div>
+  </section>
+  <p class="muted">Powered by Queuz. Keep this page open while you work. It refreshes every 20 seconds.</p>
+</div>
+<p class="err" id="err" role="alert"></p>
+
+<script>
+const $ = id => document.getElementById(id);
+let pin = sessionStorage.getItem('pin') || '', bcode = sessionStorage.getItem('biz') || new URLSearchParams(location.search).get('b') || '', timer;
+$('biz').value = bcode;
+const headers = () => ({ 'Content-Type': 'application/json', 'x-staff-pin': pin, 'x-business': bcode });
+async function call(action, extra) {
+  const r = await fetch('/api/staff', { method: 'POST', headers: headers(), body: JSON.stringify({ action, service_id: $('svc').value, ...extra }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Please try again.');
+  return j;
+}
+function links(box, x) {
+  [['wa', 'WhatsApp'], ['tel', 'Call']].forEach(([k, label]) => {
+    if (!x[k] || !(x[k].startsWith('https://wa.me/') || x[k].startsWith('tel:'))) return;
+    const a = document.createElement('a'); a.className = 'lk'; a.textContent = label; a.href = x[k]; a.target = '_blank'; a.rel = 'noopener'; box.appendChild(a);
+  });
+}
+function draw(d) {
+  $('now').textContent = d.serving ? '#' + d.serving.number + '  ' + d.serving.name : '-';
+  $('nowl').innerHTML = ''; if (d.serving) links($('nowl'), d.serving);
+  $('mnote').hidden = !d.waiting.some(w => w.wa) && !(d.serving && d.serving.wa);
+  $('avg').textContent = 'Average time per person: ' + d.avg_min + ' min';
+  $('count').textContent = d.waiting.length + ' waiting';
+  $('list').innerHTML = '';
+  d.waiting.forEach(w => {
+    const li = document.createElement('li'), b = document.createElement('b'), n = document.createElement('span');
+    b.textContent = '#' + w.number; n.textContent = w.name + (w.channel === 'none' ? ' (walk-in)' : '');
+    li.append(b, n); links(li, w); $('list').appendChild(li);
+  });
+}
+async function act(action, extra) {
+  $('err').textContent = '';
+  try { draw(await call(action, extra)); } catch (e) { $('err').textContent = e.message; }
+}
+async function open() {
+  $('err').textContent = '';
+  try {
+    const r = await fetch('/api/staff', { method: 'POST', headers: headers(), body: JSON.stringify({ action: 'services' }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    sessionStorage.setItem('pin', pin); sessionStorage.setItem('biz', bcode);
+    document.querySelector('h1').textContent = 'Staff desk - ' + j.business;
+    $('svc').innerHTML = ''; j.services.forEach(s => { const o = document.createElement('option'); o.value = s.id; o.textContent = s.name; $('svc').appendChild(o); });
+    $('login').hidden = true; $('desk').hidden = false;
+    act('list'); timer = setInterval(() => act('list'), 20000);
+  } catch (e) { $('err').textContent = e.message || 'Could not open the desk.'; }
+}
+$('go').onclick = () => { pin = $('pin').value; bcode = $('biz').value.trim().toLowerCase(); open(); };
+$('svc').onchange = () => act('list');
+$('next').onclick = () => act('next');
+$('skip').onclick = () => { if (confirm('Skip the person being served?')) act('skip'); };
+$('add').onclick = () => { const n = $('wn').value; $('wn').value = ''; act('add', { name: n }); };
+if (pin && bcode) open();
+</script></main></body></html>
